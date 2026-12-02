@@ -1076,9 +1076,56 @@ function staffLoad(q){
     render();
   }).catch(function(){ S.staffBusy=false; S.staffError="เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่ค่ะ"; render(); });
 }
+// LINE Flex card for a patient's elastic choice: teeth drawn as coloured rings, then a legend.
+// Kept free of page globals: pass colour lookups in, so the same function can live in index.html.
+function buildFlex(d, C){ // d:{name,phone,appt,note,upper[8],lower[8]}, C:{hex(n),hex2(n),name(n)}
+  function ring(n){
+    if(n==null) return {type:"box",layout:"vertical",width:"26px",height:"26px",cornerRadius:"13px",borderWidth:"1px",borderColor:"#c9cbd6",backgroundColor:"#ffffff",contents:[{type:"filler"}]};
+    var h2=C.hex2(n), bg=h2?{background:{type:"linearGradient",angle:"90deg",startColor:C.hex(n),endColor:h2,centerColor:C.hex(n),centerPosition:"50%"}}:{backgroundColor:C.hex(n)};
+    var o={type:"box",layout:"vertical",width:"26px",height:"26px",cornerRadius:"13px",paddingAll:"7px",contents:[{type:"box",layout:"vertical",cornerRadius:"6px",backgroundColor:"#ffffff",contents:[{type:"filler"}]}]};
+    for(var k in bg) o[k]=bg[k];
+    var c=C.hex(n).replace("#",""), lum=(parseInt(c.substr(0,2),16)*299+parseInt(c.substr(2,2),16)*587+parseInt(c.substr(4,2),16)*114)/1000;
+    if(lum>215){ o.borderWidth="1px"; o.borderColor="#c9cbd6"; } // white or clear rings would vanish on the white card
+    return o;
+  }
+  function row(label, arr){
+    return {type:"box",layout:"vertical",spacing:"xs",contents:[
+      {type:"text",text:label,size:"xs",color:"#4a5394",weight:"bold"},
+      {type:"box",layout:"horizontal",spacing:"4px",contents:arr.map(function(n){
+        return {type:"box",layout:"vertical",flex:0,width:"26px",spacing:"2px",contents:[ring(n),{type:"text",text:n==null?"-":String(n),size:"xxs",color:"#7d84b5",align:"center"}]}; })}
+    ]};
+  }
+  var used=[], cnt={}; d.upper.concat(d.lower).forEach(function(n){ if(n==null) return; if(!cnt[n]){cnt[n]=0; used.push(n);} cnt[n]++; });
+  var info=[["ชื่อ",d.name],["เบอร์",d.phone],["วันนัด",d.appt]].filter(function(r){return r[1];}).map(function(r){
+    return {type:"box",layout:"baseline",spacing:"md",contents:[{type:"text",text:r[0],size:"sm",color:"#7d84b5",flex:2},{type:"text",text:r[1],size:"sm",color:"#0b1677",weight:"bold",flex:6,wrap:true}]}; });
+  var legend=used.map(function(n){
+    return {type:"box",layout:"horizontal",spacing:"md",alignItems:"center",contents:[
+      {type:"box",layout:"vertical",flex:0,contents:[ring(n)]},
+      {type:"text",text:"#"+n+" "+C.name(n)+(C.hex2(n)?" (ทูโทน)":""),size:"sm",color:"#0b1677",weight:"bold",flex:5},
+      {type:"text",text:cnt[n]+" ซี่",size:"sm",color:"#7d84b5",align:"end",flex:2}]}; });
+  var body=[].concat(info.length?[{type:"box",layout:"vertical",spacing:"xs",contents:info},{type:"separator",margin:"md",color:"#e6e3f7"}]:[],
+    [row("ฟันบน",d.upper),row("ฟันล่าง",d.lower),{type:"separator",margin:"md",color:"#e6e3f7"},
+     {type:"text",text:"สีที่ใช้ "+used.length+" สี",size:"xs",color:"#4a5394",weight:"bold",margin:"md"},
+     {type:"box",layout:"vertical",spacing:"sm",contents:legend.length?legend:[{type:"text",text:"-",size:"sm"}]}],
+    d.note?[{type:"separator",margin:"md",color:"#e6e3f7"},{type:"text",text:"หมายเหตุ: "+d.note,size:"sm",color:"#0b1677",wrap:true,margin:"md"}]:[]);
+  return {type:"flex",altText:"เลือกสียางแล้ว: "+(used.map(function(n){return "#"+n;}).join(", ")||"-"),
+    contents:{type:"bubble",size:"mega",
+      header:{type:"box",layout:"vertical",backgroundColor:"#fc5490",paddingAll:"16px",contents:[
+        {type:"text",text:"เลือกสียางแล้ว 🦷",color:"#ffffff",weight:"bold",size:"lg"},
+        {type:"text",text:"Dentory Dental Clinic",color:"#ffe3ef",size:"xs"}]},
+      body:{type:"box",layout:"vertical",spacing:"md",paddingAll:"16px",contents:body}}};
+}
+function lineFlex(){
+  return buildFlex({name:S.name.trim()||LIFF_NAME||"", phone:S.phone.trim(), appt:S.apptDate?fmtDate(S.apptDate):"", note:S.note.trim(),
+    upper:S.upper, lower:S.lower}, {hex:function(n){return col(n);}, hex2:function(n){return col2(n)||"";}, name:function(n){return cname(n);}});
+}
 function sendViaLiff(){
   if(!LIFF_READY || !window.liff || !liff.isInClient()) return;
-  liff.sendMessages([{type:"text",text:lineText()}]).then(function(){
+  /* send the picture card; if this LINE can't take it, fall back to the plain text message */
+  var flex=null; try{ flex=lineFlex(); }catch(e){}
+  var send = flex ? liff.sendMessages([flex]).catch(function(){ return liff.sendMessages([{type:"text",text:lineText()}]); })
+                  : liff.sendMessages([{type:"text",text:lineText()}]);
+  send.then(function(){
     S.sent=true; S.closing=true; render();
     /* show the success screen briefly, then close the web view so the patient lands back in the @dentory chat */
     setTimeout(function(){ try{ liff.closeWindow(); }catch(e){} }, 2500);
